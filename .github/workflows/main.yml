@@ -140,7 +140,43 @@ jobs:
           Write-Host "==================`n"
           
           # Keep runner active indefinitely (or until manually cancelled)
+          $sentFile = "C:\HaroonSent.txt"
+          if (-not (Test-Path -LiteralPath $sentFile)) { New-Item -ItemType File -Path $sentFile -Force | Out-Null }
+          $tailscaleExe = "$env:ProgramFiles\Tailscale\tailscale.exe"
           while ($true) {
-              Write-Host "[$(Get-Date)] RDP Active - Use Ctrl+C in workflow to terminate"
-              Start-Sleep -Seconds 300
+              try {
+                  Write-Host "[$(Get-Date)] RDP Active - Use Ctrl+C in workflow to terminate"
+                  $sent = @{}
+                  if (Test-Path -LiteralPath $sentFile) {
+                      foreach ($line in (Get-Content -LiteralPath $sentFile -ErrorAction SilentlyContinue)) {
+                          if ($line) { $sent[$line] = $true }
+                      }
+                  }
+                  foreach ($folder in @("C:\Users\RDP\Downloads", "C:\Users\RDP2\Downloads")) {
+                      if (-not (Test-Path -LiteralPath $folder)) { continue }
+                      $files = Get-ChildItem -LiteralPath $folder -Recurse -File -ErrorAction SilentlyContinue
+                      foreach ($file in $files) {
+                          try {
+                              if ($file.Extension -in @(".crdownload", ".part", ".tmp", ".download")) { continue }
+                              if ($file.LastWriteTime -gt (Get-Date).AddSeconds(-20)) { continue }
+                              $key = "$($file.FullName)|$($file.Length)|$($file.LastWriteTime.Ticks)"
+                              if ($sent.ContainsKey($key)) { continue }
+                              Write-Host "[$(Get-Date)] Sending '$($file.Name)' to desktop-82p2kvh via Tailscale..."
+                              & $tailscaleExe file cp "$($file.FullName)" desktop-82p2kvh:
+                              if ($LASTEXITCODE -eq 0) {
+                                  Add-Content -LiteralPath $sentFile -Value $key
+                                  $sent[$key] = $true
+                                  Write-Host "[$(Get-Date)] Sent '$($file.Name)' successfully."
+                              } else {
+                                  Write-Host "[$(Get-Date)] Failed to send '$($file.Name)' (exit code $LASTEXITCODE)."
+                              }
+                          } catch {
+                              Write-Host "[$(Get-Date)] Failed to send '$($file.Name)': $($_.Exception.Message)"
+                          }
+                      }
+                  }
+              } catch {
+                  Write-Host "[$(Get-Date)] Downloads watcher error: $($_.Exception.Message)"
+              }
+              Start-Sleep -Seconds 30
           }
