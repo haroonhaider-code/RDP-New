@@ -60,6 +60,22 @@ jobs:
               exit 1
           }
 
+      - name: Create second RDP user
+        run: |
+          $chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%"
+          $password2 = -join (1..16 | ForEach-Object { $chars[(Get-Random -Maximum $chars.Length)] })
+          $secure = ConvertTo-SecureString $password2 -AsPlainText -Force
+          if (Get-LocalUser -Name "RDP2" -ErrorAction SilentlyContinue) {
+            Set-LocalUser -Name "RDP2" -Password $secure
+          } else {
+            New-LocalUser -Name "RDP2" -Password $secure -FullName "RDP2" -Description "Second RDP user"
+          }
+          Add-LocalGroupMember -Group "Administrators" -Member "RDP2" -ErrorAction SilentlyContinue
+          Add-LocalGroupMember -Group "Remote Desktop Users" -Member "RDP2" -ErrorAction SilentlyContinue
+          Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server" -Name "fSingleSessionPerUser" -Value 0 -Force
+          Write-Host "=== RDP2 ACCESS ==="
+          Write-Host "User: RDP2 | Password: $password2"
+
       - name: Install Tailscale
         run: |
           $tsUrl = "https://pkgs.tailscale.com/stable/tailscale-setup-1.82.0-amd64.msi"
