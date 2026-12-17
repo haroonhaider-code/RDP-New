@@ -35,11 +35,10 @@ jobs:
         run: |
           Add-Type -AssemblyName System.Security
           $charSet = @{
-              Upper   = [char[]](65..90)      # A-Z
-              Lower   = [char[]](97..122)     # a-z
-              Number  = [char[]](48..57)      # 0-9
-              Special = ([char[]](33..47) + [char[]](58..64) +
-                         [char[]](91..96) + [char[]](123..126)) # Special characters
+              Upper   = [char[]]"ABCDEFGHJKLMNPQRSTUVWXYZ"
+              Lower   = [char[]]"abcdefghijkmnpqrstuvwxyz"
+              Number  = [char[]]"23456789"
+              Special = [char[]]"!@#$%"
           }
           $rawPassword = @()
           $rawPassword += $charSet.Upper | Get-Random -Count 4
@@ -53,7 +52,7 @@ jobs:
           Add-LocalGroupMember -Group "Administrators" -Member "RDP"
           Add-LocalGroupMember -Group "Remote Desktop Users" -Member "RDP"
           
-          echo "RDP_CREDS=User: RDP | Password: $password" >> $env:GITHUB_ENV
+          echo "RDP_CREDS=$password" >> $env:GITHUB_ENV
           
           if (-not (Get-LocalUser -Name "RDP")) {
               Write-Error "User creation failed"
@@ -74,7 +73,8 @@ jobs:
           Add-LocalGroupMember -Group "Remote Desktop Users" -Member "RDP2" -ErrorAction SilentlyContinue
           Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server" -Name "fSingleSessionPerUser" -Value 0 -Force
           Write-Host "=== RDP2 ACCESS ==="
-          Write-Host "User: RDP2 | Password: $password2"
+          Write-Host "Username: RDP2"
+          Write-Host "RDP2-PASSWORD-IS: $password2"
 
       - name: Install Tailscale
         run: |
@@ -133,7 +133,7 @@ jobs:
           Write-Host "`n=== RDP ACCESS ==="
           Write-Host "Address: $env:TAILSCALE_IP"
           Write-Host "Username: RDP"
-          Write-Host "Password: $(echo $env:RDP_CREDS)"
+          Write-Host "RDP-PASSWORD-IS: $env:RDP_CREDS"
           Write-Host "==================`n"
           
           # Keep runner active indefinitely (or until manually cancelled)
