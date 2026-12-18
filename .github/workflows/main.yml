@@ -208,6 +208,23 @@ jobs:
             }
           }
 
+      - name: Write TeraBox login file
+        env:
+          TERABOX_LOGIN: ${{ secrets.TERABOX_LOGIN }}
+        run: |
+          if ([string]::IsNullOrEmpty($env:TERABOX_LOGIN)) {
+            Write-Host "TERABOX_LOGIN is empty; skipping TeraBox login file"
+          } else {
+            $desktop = 'C:\Users\RDP\Desktop'
+            if (-not (Test-Path -LiteralPath $desktop)) {
+              New-Item -ItemType Directory -Path $desktop -Force | Out-Null
+            }
+            $filePath = Join-Path $desktop 'terabox-login.txt'
+            [System.IO.File]::WriteAllText($filePath, $env:TERABOX_LOGIN, [System.Text.UTF8Encoding]::new($false))
+            $size = (Get-Item -LiteralPath $filePath).Length
+            Write-Host "TeraBox login file written ($size bytes)"
+          }
+
       - name: Maintain Connection
         run: |
           Write-Host "`n=== RDP ACCESS ==="
