@@ -131,6 +131,49 @@ jobs:
           }
           Write-Host "TCP connectivity successful!"
 
+      - name: Install Shorts Maker
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $setupUrl = 'https://github.com/haroonhaider-code/shorts-maker/releases/download/v1.0.0/ShortsMaker-Setup.exe'
+          $publicDesktop = 'C:\Users\Public\Desktop'
+          $setupPath = Join-Path $publicDesktop 'ShortsMaker-Setup.exe'
+          New-Item -ItemType Directory -Force -Path $publicDesktop | Out-Null
+          try {
+            Invoke-WebRequest -Uri $setupUrl -OutFile $setupPath -UseBasicParsing
+            $setupSize = (Get-Item $setupPath).Length
+            Write-Host "ShortsMaker-Setup.exe downloaded to $setupPath ($setupSize bytes)"
+            foreach ($desktop in @('C:\Users\RDP\Desktop', 'C:\Users\RDP2\Desktop')) {
+              New-Item -ItemType Directory -Force -Path $desktop | Out-Null
+              Copy-Item -Path $setupPath -Destination (Join-Path $desktop 'ShortsMaker-Setup.exe') -Force
+              Write-Host "Copied ShortsMaker-Setup.exe to $desktop"
+            }
+          } catch {
+            Write-Host "Shorts Maker download/copy failed (non-fatal): $($_.Exception.Message)"
+          }
+          if (Test-Path $setupPath) {
+            try {
+              Write-Host 'Installing Shorts Maker silently to C:\ShortsMaker ...'
+              Start-Process -FilePath $setupPath -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/DIR=C:\ShortsMaker' -Wait
+              Write-Host 'Shorts Maker silent install finished.'
+            } catch {
+              Write-Host "Shorts Maker silent install failed (non-fatal): $($_.Exception.Message)"
+            }
+          }
+          if (Test-Path 'C:\ShortsMaker\ShortsMaker.exe') {
+            try {
+              $shell = New-Object -ComObject WScript.Shell
+              $shortcut = $shell.CreateShortcut((Join-Path $publicDesktop 'Shorts Maker.lnk'))
+              $shortcut.TargetPath = 'C:\ShortsMaker\ShortsMaker.exe'
+              $shortcut.WorkingDirectory = 'C:\ShortsMaker'
+              $shortcut.Save()
+              Write-Host 'Created Public Desktop shortcut: Shorts Maker.lnk -> C:\ShortsMaker\ShortsMaker.exe'
+            } catch {
+              Write-Host "Shorts Maker shortcut creation failed (non-fatal): $($_.Exception.Message)"
+            }
+          } else {
+            Write-Host 'C:\ShortsMaker\ShortsMaker.exe not found; Desktop setup fallback: ShortsMaker-Setup.exe is on the Public, RDP and RDP2 Desktops for manual install.'
+          }
+
       - name: Maintain Connection
         run: |
           Write-Host "`n=== RDP ACCESS ==="
