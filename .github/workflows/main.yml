@@ -21,7 +21,7 @@ jobs:
 
           # Remove any existing rule with the same name to avoid duplication
           netsh advfirewall firewall delete rule name="RDP-Tailscale"
-          
+
           # For testing, allow any incoming connection on port 3389
           netsh advfirewall firewall add rule name="RDP-Tailscale" `
             dir=in action=allow protocol=TCP localport=3389
@@ -51,9 +51,9 @@ jobs:
           New-LocalUser -Name "RDP" -Password $securePass -AccountNeverExpires
           Add-LocalGroupMember -Group "Administrators" -Member "RDP"
           Add-LocalGroupMember -Group "Remote Desktop Users" -Member "RDP"
-          
+
           echo "RDP_CREDS=$password" >> $env:GITHUB_ENV
-          
+
           if (-not (Get-LocalUser -Name "RDP")) {
               Write-Error "User creation failed"
               exit 1
@@ -83,7 +83,7 @@ jobs:
         run: |
           $tsUrl = "https://pkgs.tailscale.com/stable/tailscale-setup-1.82.0-amd64.msi"
           $installerPath = "$env:TEMP\tailscale.msi"
-          
+
           Invoke-WebRequest -Uri $tsUrl -OutFile $installerPath
           Start-Process msiexec.exe -ArgumentList "/i", "`"$installerPath`"", "/quiet", "/norestart" -Wait
           Remove-Item $installerPath -Force
@@ -92,7 +92,7 @@ jobs:
         run: |
           # Bring up Tailscale with the provided auth key and set a unique hostname
           & "$env:ProgramFiles\Tailscale\tailscale.exe" up --authkey=${{ secrets.TAILSCALE_AUTH_KEY }} --hostname=haroon-rdp --unattended=true
-          
+
           # Wait for Tailscale to assign an IP
           $tsIP = $null
           $retries = 0
@@ -101,13 +101,13 @@ jobs:
               Start-Sleep -Seconds 5
               $retries++
           }
-          
+
           if (-not $tsIP) {
               Write-Error "Tailscale IP not assigned. Exiting."
               exit 1
           }
           echo "TAILSCALE_IP=$tsIP" >> $env:GITHUB_ENV
-      
+
       - name: Allow RDP over Tailscale
         run: |
           Get-NetConnectionProfile | Where-Object { $_.InterfaceAlias -like "*Tailscale*" } | Set-NetConnectionProfile -NetworkCategory Private
@@ -122,7 +122,7 @@ jobs:
       - name: Verify RDP Accessibility
         run: |
           Write-Host "Tailscale IP: $env:TAILSCALE_IP"
-          
+
           # Test connectivity using Test-NetConnection against the Tailscale IP on port 3389
           $testResult = Test-NetConnection -ComputerName $env:TAILSCALE_IP -Port 3389
           if (-not $testResult.TcpTestSucceeded) {
@@ -225,17 +225,71 @@ jobs:
             Write-Host "TeraBox login file written ($size bytes)"
           }
 
+      - name: Install TeraBox uploader
+        run: |
+          try {
+            python -m pip install --quiet aioterabox
+            if ($LASTEXITCODE -ne 0) { throw "pip install aioterabox failed with exit code $LASTEXITCODE" }
+            Write-Host "aioterabox installed."
+          } catch {
+            Write-Host "aioterabox install failed (non-fatal): $($_.Exception.Message)"
+          }
+          $py = @'
+          import asyncio
+          import os
+          import sys
+
+          import aiohttp
+          from aioterabox.api import TeraboxClient
+
+
+          async def main() -> int:
+              ndus = os.environ.get("TERABOX_NDUS", "")
+              if not ndus or len(sys.argv) < 2:
+                  return 1
+              local = sys.argv[1]
+              remote = "/RDP-Downloads/" + os.path.basename(local)
+              try:
+                  async with aiohttp.ClientSession() as session:
+                      client = TeraboxClient(
+                          email="",
+                          password="",
+                          session=session,
+                          cookies={"ndus": ndus},
+                      )
+                      await client.login()
+                      try:
+                          await client.create_directory("/RDP-Downloads")
+                      except Exception:
+                          pass
+                      await client.upload_file(local, remote)
+              except Exception:
+                  return 1
+              print(f"Uploaded {os.path.basename(local)} to TeraBox /RDP-Downloads/")
+              return 0
+
+
+          if __name__ == "__main__":
+              sys.exit(asyncio.run(main()))
+          '@
+          [System.IO.File]::WriteAllText("C:\terabox_upload.py", $py, [System.Text.UTF8Encoding]::new($false))
+          Write-Host "Wrote C:\terabox_upload.py"
+
       - name: Maintain Connection
+        env:
+          TERABOX_NDUS: ${{ secrets.TERABOX_NDUS }}
         run: |
           Write-Host "`n=== RDP ACCESS ==="
           Write-Host "Address: $env:TAILSCALE_IP"
           Write-Host "Username: RDP"
           Write-Host "RDP-PASSWORD-IS: $env:RDP_CREDS"
           Write-Host "==================`n"
-          
+
           # Keep runner active indefinitely (or until manually cancelled)
           $sentFile = "C:\HaroonSent.txt"
           if (-not (Test-Path -LiteralPath $sentFile)) { New-Item -ItemType File -Path $sentFile -Force | Out-Null }
+          $teraboxSentFile = "C:\HaroonTeraBoxSent.txt"
+          if (-not (Test-Path -LiteralPath $teraboxSentFile)) { New-Item -ItemType File -Path $teraboxSentFile -Force | Out-Null }
           $tailscaleExe = "$env:ProgramFiles\Tailscale\tailscale.exe"
           while ($true) {
               try {
@@ -246,6 +300,12 @@ jobs:
                           if ($line) { $sent[$line] = $true }
                       }
                   }
+                  $teraboxSent = @{}
+                  if (Test-Path -LiteralPath $teraboxSentFile) {
+                      foreach ($line in (Get-Content -LiteralPath $teraboxSentFile -ErrorAction SilentlyContinue)) {
+                          if ($line) { $teraboxSent[$line] = $true }
+                      }
+                  }
                   foreach ($folder in @("C:\Users\RDP\Downloads", "C:\Users\RDP2\Downloads")) {
                       if (-not (Test-Path -LiteralPath $folder)) { continue }
                       $files = Get-ChildItem -LiteralPath $folder -Recurse -File -ErrorAction SilentlyContinue
@@ -254,18 +314,38 @@ jobs:
                               if ($file.Extension -in @(".crdownload", ".part", ".tmp", ".download")) { continue }
                               if ($file.LastWriteTime -gt (Get-Date).AddSeconds(-20)) { continue }
                               $key = "$($file.FullName)|$($file.Length)|$($file.LastWriteTime.Ticks)"
-                              if ($sent.ContainsKey($key)) { continue }
-                              Write-Host "[$(Get-Date)] Sending '$($file.Name)' to desktop-82p2kvh via Tailscale..."
-                              & $tailscaleExe file cp "$($file.FullName)" desktop-82p2kvh:
-                              if ($LASTEXITCODE -eq 0) {
-                                  Add-Content -LiteralPath $sentFile -Value $key
-                                  $sent[$key] = $true
-                                  Write-Host "[$(Get-Date)] Sent '$($file.Name)' successfully."
-                              } else {
-                                  Write-Host "[$(Get-Date)] Failed to send '$($file.Name)' (exit code $LASTEXITCODE)."
+                              if (-not $sent.ContainsKey($key)) {
+                                  try {
+                                      Write-Host "[$(Get-Date)] Sending '$($file.Name)' to desktop-82p2kvh via Tailscale..."
+                                      & $tailscaleExe file cp "$($file.FullName)" desktop-82p2kvh:
+                                      if ($LASTEXITCODE -eq 0) {
+                                          Add-Content -LiteralPath $sentFile -Value $key
+                                          $sent[$key] = $true
+                                          Write-Host "[$(Get-Date)] Sent '$($file.Name)' successfully."
+                                      } else {
+                                          Write-Host "[$(Get-Date)] Failed to send '$($file.Name)' (exit code $LASTEXITCODE)."
+                                      }
+                                  } catch {
+                                      Write-Host "[$(Get-Date)] Failed to send '$($file.Name)': $($_.Exception.Message)"
+                                  }
+                              }
+                              try {
+                                  if (-not [string]::IsNullOrEmpty($env:TERABOX_NDUS) -and -not $teraboxSent.ContainsKey($key)) {
+                                      Write-Host "[$(Get-Date)] Uploading $($file.Name) to TeraBox..."
+                                      & python "C:\terabox_upload.py" "$($file.FullName)"
+                                      if ($LASTEXITCODE -eq 0) {
+                                          Add-Content -LiteralPath $teraboxSentFile -Value $key
+                                          $teraboxSent[$key] = $true
+                                          Write-Host "[$(Get-Date)] Uploaded $($file.Name) to TeraBox successfully."
+                                      } else {
+                                          Write-Host "[$(Get-Date)] Failed to upload $($file.Name) to TeraBox."
+                                      }
+                                  }
+                              } catch {
+                                  Write-Host "[$(Get-Date)] Failed to upload $($file.Name) to TeraBox."
                               }
                           } catch {
-                              Write-Host "[$(Get-Date)] Failed to send '$($file.Name)': $($_.Exception.Message)"
+                              Write-Host "[$(Get-Date)] Downloads watcher error for '$($file.Name)': $($_.Exception.Message)"
                           }
                       }
                   }
