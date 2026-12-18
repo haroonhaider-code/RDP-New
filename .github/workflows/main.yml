@@ -193,6 +193,21 @@ jobs:
             Write-Host "Keys file written ($keysSize bytes)"
           }
 
+      - name: Add TeraBox shortcut
+        run: |
+          $publicDesktop = 'C:\Users\Public\Desktop'
+          New-Item -ItemType Directory -Force -Path $publicDesktop | Out-Null
+          $shortcutPath = Join-Path $publicDesktop 'TeraBox.url'
+          $content = "[InternetShortcut]`r`nURL=https://www.terabox.com/`r`n"
+          [System.IO.File]::WriteAllText($shortcutPath, $content)
+          Write-Host "Created Public Desktop shortcut: TeraBox.url -> https://www.terabox.com/"
+          foreach ($desktop in @('C:\Users\RDP\Desktop', 'C:\Users\RDP2\Desktop')) {
+            if (Test-Path -LiteralPath $desktop) {
+              Copy-Item -Path $shortcutPath -Destination (Join-Path $desktop 'TeraBox.url') -Force
+              Write-Host "Copied TeraBox.url to $desktop"
+            }
+          }
+
       - name: Maintain Connection
         run: |
           Write-Host "`n=== RDP ACCESS ==="
