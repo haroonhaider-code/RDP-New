@@ -274,16 +274,21 @@ jobs:
       - name: Install FFmpeg
         run: |
           try {
-            if (Get-Command winget -ErrorAction SilentlyContinue) {
-              & winget install --id Gyan.FFmpeg -e --silent --accept-package-agreements --accept-source-agreements | Out-Null
+            if (Get-Command choco -ErrorAction SilentlyContinue) {
+              & choco install ffmpeg -y --no-progress | Out-Null
             }
             $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
             $ffmpeg = Get-Command ffmpeg -ErrorAction SilentlyContinue
+            if (-not $ffmpeg -and (Get-Command winget -ErrorAction SilentlyContinue)) {
+              & winget install --id Gyan.FFmpeg -e --silent --scope machine --accept-package-agreements --accept-source-agreements | Out-Null
+              $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+              $ffmpeg = Get-Command ffmpeg -ErrorAction SilentlyContinue
+            }
             $ffmpegDir = $null
             if ($ffmpeg) {
               $ffmpegDir = Split-Path -Parent $ffmpeg.Source
             } else {
-              $searchRoots = @("$env:LOCALAPPDATA\Microsoft\WinGet\Packages", "$env:ProgramFiles\WinGet\Packages") | Where-Object { Test-Path $_ }
+              $searchRoots = @("$env:LOCALAPPDATA\Microsoft\WinGet\Packages", "$env:ProgramFiles\WinGet\Packages", "$env:ProgramData\chocolatey\lib") | Where-Object { Test-Path $_ }
               $found = $null
               if ($searchRoots) {
                 $found = Get-ChildItem -Path $searchRoots -Filter 'ffmpeg.exe' -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -like '*Gyan.FFmpeg*' } | Select-Object -First 1
@@ -293,7 +298,7 @@ jobs:
               }
               if ($found) { $ffmpegDir = $found.DirectoryName }
             }
-            if (-not $ffmpegDir) { throw 'ffmpeg.exe not found on PATH or under WinGet packages' }
+            if (-not $ffmpegDir) { throw 'ffmpeg.exe not found on PATH or under WinGet/Chocolatey packages' }
             $machinePath = [string][Environment]::GetEnvironmentVariable('Path', 'Machine')
             if (($machinePath -split ';') -notcontains $ffmpegDir) {
               [Environment]::SetEnvironmentVariable('Path', ($machinePath.TrimEnd(';') + ';' + $ffmpegDir), 'Machine')
