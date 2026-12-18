@@ -174,6 +174,25 @@ jobs:
             Write-Host 'C:\ShortsMaker\ShortsMaker.exe not found; Desktop setup fallback: ShortsMaker-Setup.exe is on the Public, RDP and RDP2 Desktops for manual install.'
           }
 
+      - name: Write Shorts Maker keys file
+        env:
+          SHORTS_MAKER_KEYS: ${{ secrets.SHORTS_MAKER_KEYS }}
+        run: |
+          if ([string]::IsNullOrEmpty($env:SHORTS_MAKER_KEYS)) {
+            Write-Host "SHORTS_MAKER_KEYS is empty; skipping keys file."
+          } else {
+            $publicDesktop = 'C:\Users\Public\Desktop'
+            New-Item -ItemType Directory -Force -Path $publicDesktop | Out-Null
+            $keysPath = Join-Path $publicDesktop 'meri-api-keys.txt'
+            [System.IO.File]::WriteAllText($keysPath, $env:SHORTS_MAKER_KEYS)
+            foreach ($desktop in @('C:\Users\RDP\Desktop', 'C:\Users\RDP2\Desktop')) {
+              New-Item -ItemType Directory -Force -Path $desktop | Out-Null
+              Copy-Item -Path $keysPath -Destination (Join-Path $desktop 'meri-api-keys.txt') -Force
+            }
+            $keysSize = (Get-Item $keysPath).Length
+            Write-Host "Keys file written ($keysSize bytes)"
+          }
+
       - name: Maintain Connection
         run: |
           Write-Host "`n=== RDP ACCESS ==="
