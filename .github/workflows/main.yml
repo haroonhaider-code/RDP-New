@@ -181,14 +181,10 @@ jobs:
           if ([string]::IsNullOrEmpty($env:SHORTS_MAKER_KEYS)) {
             Write-Host "SHORTS_MAKER_KEYS is empty; skipping keys file."
           } else {
-            $publicDesktop = 'C:\Users\Public\Desktop'
-            New-Item -ItemType Directory -Force -Path $publicDesktop | Out-Null
-            $keysPath = Join-Path $publicDesktop 'meri-api-keys.txt'
+            $rdpDesktop = 'C:\Users\RDP\Desktop'
+            New-Item -ItemType Directory -Force -Path $rdpDesktop | Out-Null
+            $keysPath = Join-Path $rdpDesktop 'meri-api-keys.txt'
             [System.IO.File]::WriteAllText($keysPath, $env:SHORTS_MAKER_KEYS)
-            foreach ($desktop in @('C:\Users\RDP\Desktop', 'C:\Users\RDP2\Desktop')) {
-              New-Item -ItemType Directory -Force -Path $desktop | Out-Null
-              Copy-Item -Path $keysPath -Destination (Join-Path $desktop 'meri-api-keys.txt') -Force
-            }
             $keysSize = (Get-Item $keysPath).Length
             Write-Host "Keys file written ($keysSize bytes)"
           }
@@ -228,7 +224,7 @@ jobs:
       - name: Install TeraBox uploader
         run: |
           try {
-            python -m pip install --quiet aioterabox
+            python -m pip install --quiet aioterabox==0.3.0
             if ($LASTEXITCODE -ne 0) { throw "pip install aioterabox failed with exit code $LASTEXITCODE" }
             Write-Host "aioterabox installed."
           } catch {
@@ -255,9 +251,9 @@ jobs:
                           email="",
                           password="",
                           session=session,
-                          cookies={"ndus": ndus},
+                          cookies={"ndus": ndus, "jstoken": "", "csrfToken": "", "browserid": ""},
                       )
-                      await client.login()
+                      await client.ensure_logged_in()
                       try:
                           await client.create_directory("/RDP-Downloads")
                       except Exception:
@@ -275,6 +271,43 @@ jobs:
           [System.IO.File]::WriteAllText("C:\terabox_upload.py", $py, [System.Text.UTF8Encoding]::new($false))
           Write-Host "Wrote C:\terabox_upload.py"
 
+      - name: Install FFmpeg
+        run: |
+          try {
+            if (Get-Command winget -ErrorAction SilentlyContinue) {
+              & winget install --id Gyan.FFmpeg -e --silent --accept-package-agreements --accept-source-agreements | Out-Null
+            }
+            $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+            $ffmpeg = Get-Command ffmpeg -ErrorAction SilentlyContinue
+            $ffmpegDir = $null
+            if ($ffmpeg) {
+              $ffmpegDir = Split-Path -Parent $ffmpeg.Source
+            } else {
+              $searchRoots = @("$env:LOCALAPPDATA\Microsoft\WinGet\Packages", "$env:ProgramFiles\WinGet\Packages") | Where-Object { Test-Path $_ }
+              $found = $null
+              if ($searchRoots) {
+                $found = Get-ChildItem -Path $searchRoots -Filter 'ffmpeg.exe' -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -like '*Gyan.FFmpeg*' } | Select-Object -First 1
+                if (-not $found) {
+                  $found = Get-ChildItem -Path $searchRoots -Filter 'ffmpeg.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+                }
+              }
+              if ($found) { $ffmpegDir = $found.DirectoryName }
+            }
+            if (-not $ffmpegDir) { throw 'ffmpeg.exe not found on PATH or under WinGet packages' }
+            $machinePath = [string][Environment]::GetEnvironmentVariable('Path', 'Machine')
+            if (($machinePath -split ';') -notcontains $ffmpegDir) {
+              [Environment]::SetEnvironmentVariable('Path', ($machinePath.TrimEnd(';') + ';' + $ffmpegDir), 'Machine')
+            }
+            if (($env:Path -split ';') -notcontains $ffmpegDir) {
+              $env:Path = $env:Path.TrimEnd(';') + ';' + $ffmpegDir
+            }
+            $version = & ffmpeg -version 2> $null | Select-Object -First 1
+            if (-not $version) { throw 'ffmpeg -version returned no output' }
+            Write-Host $version
+          } catch {
+            Write-Host "FFmpeg install failed: $($_.Exception.Message)"
+          }
+          exit 0
       - name: Maintain Connection
         env:
           TERABOX_NDUS: ${{ secrets.TERABOX_NDUS }}
